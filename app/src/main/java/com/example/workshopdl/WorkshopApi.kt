@@ -1,11 +1,16 @@
 package com.example.workshopdl
 
 import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 data class WorkshopItem(
     val id: String,
@@ -66,7 +71,61 @@ object WorkshopApi {
         conn.connectTimeout = 15000
         conn.readTimeout = 30000
         if (conn.responseCode != 200) error("HTTP ${conn.responseCode} sur le lien direct")
-        return copy(conn.inputStream, out, onProgress)
+
+        val input = BufferedInputStream(conn.inputStream)
+        input.mark(4)
+        val head = ByteArray(4)
+        val read = input.read(head)
+        input.reset()
+        val isZip = read == 4 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte() &&
+            head[2] == 3.toByte() && head[3] == 4.toByte()
+
+        // Les zips du Workshop sont souvent créés sous Windows avec des "\" comme séparateurs.
+        // On les réécrit avec des "/" pour retrouver les vrais dossiers (scripts/prefabs/...).
+        return if (isZip) copyZipNormalized(input, out, onProgress) else copy(input, out, onProgress)
+    }
+
+    private fun copyZipNormalized(input: InputStream, out: OutputStream, onProgress: (Long) -> Unit): Long {
+        var total = 0L
+        val counting = object : FilterInputStream(input) {
+            override fun read(): Int {
+                val b = super.read()
+                if (b >= 0) { total++; onProgress(total) }
+                return b
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                val n = super.read(b, off, len)
+                if (n > 0) { total += n; onProgress(total) }
+                return n
+            }
+        }
+
+        val seen = HashSet<String>()
+        val buffer = ByteArray(64 * 1024)
+        ZipInputStream(counting).use { zin ->
+            val zout = ZipOutputStream(out)
+            while (true) {
+                val entry = zin.nextEntry ?: break
+                val name = entry.name.replace('\\', '/').trimStart('/')
+                // Protection contre les chemins du type ../../
+                if (name.isEmpty() || name.split('/').any { it == ".." }) continue
+                if (!seen.add(name)) continue
+
+                zout.putNextEntry(ZipEntry(name))
+                if (!name.endsWith("/")) {
+                    while (true) {
+                        val n = zin.read(buffer)
+                        if (n < 0) break
+                        zout.write(buffer, 0, n)
+                    }
+                }
+                zout.closeEntry()
+            }
+            zout.finish()
+            zout.flush()
+        }
+        return total
     }
 
     private fun copy(input: InputStream, out: OutputStream, onProgress: (Long) -> Unit): Long {

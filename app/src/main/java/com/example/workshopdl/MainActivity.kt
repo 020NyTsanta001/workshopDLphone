@@ -45,7 +45,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-                log("Terminé : $total octets enregistrés")
+                log("Terminé : $total octets reçus. Si c'est un zip, les dossiers ont été corrigés (scripts/prefabs...). Dézippe-le pour voir l'arborescence.")
             } catch (e: Exception) {
                 log("Erreur : ${e.message}")
             }
