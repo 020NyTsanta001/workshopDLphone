@@ -21,6 +21,7 @@ object SteamProbe {
         val client = SteamClient()
         val manager = CallbackManager(client)
         val user = client.getHandler(SteamUser::class.java)
+            ?: return "Erreur : gestionnaire SteamUser introuvable"
 
         val running = AtomicBoolean(true)
         val outcome = AtomicReference("Aucune réponse de Steam (timeout)")
