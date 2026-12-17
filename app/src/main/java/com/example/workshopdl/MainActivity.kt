@@ -134,8 +134,8 @@ class MainActivity : AppCompatActivity() {
                     log("Lien direct : aucun")
                 }
 
-                val hasDepot = item.hcontentFile.isNotBlank() && item.hcontentFile != "0"
-                if (hasDepot && item.appId.toIntOrNull() != null) {
+                val manifest = item.hcontentFile.toLongOrNull() ?: 0L
+                if (manifest != 0L && item.appId.toIntOrNull() != null) {
                     log("Contenu depot (manifest ${item.hcontentFile}) : bouton 3 actif")
                     depotButton.isEnabled = true
                 } else if (item.fileUrl.isBlank()) {
@@ -175,9 +175,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun startDepot(item: WorkshopItem, uri: Uri) {
         val appId = item.appId.toIntOrNull()
-        val pubFileId = item.id.toLongOrNull()
-        if (appId == null || pubFileId == null) {
-            log("Erreur : appid ou ID invalide")
+        val manifestId = item.hcontentFile.toLongOrNull()
+        if (appId == null || manifestId == null || manifestId == 0L) {
+            log("Erreur : appid ou ID de contenu invalide")
             return
         }
         setBusy(true)
@@ -188,7 +188,7 @@ class MainActivity : AppCompatActivity() {
                     workDir.deleteRecursively()
                     workDir.mkdirs()
 
-                    DepotFetcher.downloadWorkshopItem(appId, pubFileId, workDir) { log(it) }
+                    DepotFetcher.downloadWorkshopItem(appId, manifestId, workDir) { log(it) }
 
                     log("Création du zip…")
                     val count = contentResolver.openOutputStream(uri)?.use { out ->
@@ -239,7 +239,7 @@ class MainActivity : AppCompatActivity() {
             val item = currentItem
             directButton.isEnabled = !busy && item != null && item.fileUrl.isNotBlank()
             depotButton.isEnabled = !busy && item != null &&
-                item.hcontentFile.isNotBlank() && item.hcontentFile != "0" &&
+                (item.hcontentFile.toLongOrNull() ?: 0L) != 0L &&
                 item.appId.toIntOrNull() != null
         }
     }

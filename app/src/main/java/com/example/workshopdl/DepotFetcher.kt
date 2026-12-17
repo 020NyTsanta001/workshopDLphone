@@ -3,7 +3,7 @@ package com.example.workshopdl
 import `in`.dragonbra.javasteam.depotdownloader.DepotDownloader
 import `in`.dragonbra.javasteam.depotdownloader.IDownloadListener
 import `in`.dragonbra.javasteam.depotdownloader.data.DownloadItem
-import `in`.dragonbra.javasteam.depotdownloader.data.PubFileItem
+import `in`.dragonbra.javasteam.depotdownloader.data.UgcItem
 import `in`.dragonbra.javasteam.enums.EResult
 import `in`.dragonbra.javasteam.steam.handlers.steamapps.License
 import `in`.dragonbra.javasteam.steam.handlers.steamuser.SteamUser
@@ -33,12 +33,14 @@ object DepotFetcher {
 
     private const val MAX_WAIT_HOURS = 2L
     private const val STALL_MS = 120_000L
+    private const val ERROR_QUIET_MS = 30_000L
     private const val MAX_DEBUG_LINES = 400
 
     /** Envoie les journaux internes de JavaSteam vers l'écran, avec une limite pour ne pas tout noyer. */
     private class UiLogListener(
         private val log: (String) -> Unit,
         private val onActivity: () -> Unit,
+        private val onDownloaderError: (String) -> Unit,
     ) : LogListener {
         private val lines = AtomicInteger(0)
 
@@ -47,6 +49,11 @@ object DepotFetcher {
         }
 
         override fun onError(clazz: Class<*>, message: String?, throwable: Throwable?) {
+            // Le téléchargeur signale certaines erreurs seulement dans ses journaux, sans notifier la fin.
+            // Cette erreur est attendue en login anonyme et ne gêne pas le téléchargement.
+            if (message != null && !message.contains("anonymous account")) {
+                onDownloaderError(message)
+            }
             forward("ERREUR ", clazz, message, throwable, always = true)
         }
 
@@ -66,7 +73,7 @@ object DepotFetcher {
      * Bloquant : à appeler hors du thread principal.
      * Les fichiers du mod arrivent dans [targetDir]. Lance une exception si ça échoue.
      */
-    fun downloadWorkshopItem(appId: Int, pubFileId: Long, targetDir: File, log: (String) -> Unit) {
+    fun downloadWorkshopItem(appId: Int, manifestId: Long, targetDir: File, log: (String) -> Unit) {
         val client = SteamClient()
         val manager = CallbackManager(client)
         val user = client.getHandler(SteamUser::class.java)
@@ -78,7 +85,8 @@ object DepotFetcher {
         val lastActivity = AtomicLong(System.currentTimeMillis())
         val touch = { lastActivity.set(System.currentTimeMillis()) }
 
-        val logListener = UiLogListener(log, touch)
+        val errorHint = AtomicReference<String?>(null)
+        val logListener = UiLogListener(log, touch) { errorHint.set(it) }
         LogManager.addListener(logListener)
 
         manager.subscribe(ConnectedCallback::class.java) {
@@ -155,8 +163,10 @@ object DepotFetcher {
             downloader = dl
             dl.addListener(listener)
 
-            log("Téléchargement du mod $pubFileId (jeu $appId)…")
-            dl.add(PubFileItem(appId, pubFileId, installDirectory = targetDir.absolutePath))
+            // JavaSteam 1.8.0 rejette les items Workshop normaux passés par PubFileItem (bug du type "First").
+            // On donne donc directement l'ID de contenu (hcontent_file) via UgcItem.
+            log("Téléchargement du contenu $manifestId (jeu $appId)…")
+            dl.add(UgcItem(appId, manifestId, installDirectory = targetDir.absolutePath))
 
             val startedAt = System.currentTimeMillis()
             val deadline = startedAt + TimeUnit.HOURS.toMillis(MAX_WAIT_HOURS)
@@ -165,6 +175,10 @@ object DepotFetcher {
                 val now = System.currentTimeMillis()
                 if (!running.get()) error("Connexion Steam perdue pendant le téléchargement")
                 if (now > deadline) error("Délai dépassé")
+                val hint = errorHint.get()
+                if (hint != null && now - lastActivity.get() > ERROR_QUIET_MS) {
+                    error("Le téléchargement s'est arrêté après l'erreur : $hint")
+                }
                 if (now - lastActivity.get() > STALL_MS) {
                     error("Plus aucune activité de Steam depuis 2 minutes, arrêt")
                 }
