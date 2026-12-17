@@ -1,0 +1,37 @@
+name: Inspect JavaSteam
+
+# À lancer à la main : Actions > Inspect JavaSteam > Run workflow.
+# Récupère les sources de JavaSteam pour lire l'API du module de téléchargement.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Télécharger les sources et les jars
+        run: |
+          mkdir out
+          V=1.8.0
+          B=https://repo1.maven.org/maven2/in/dragonbra
+          curl -fsSL "$B/" -o out/artifacts-listing.html || echo "listing indisponible"
+          for a in javasteam javasteam-depotdownloader; do
+            for kind in sources ""; do
+              suffix=${kind:+-$kind}
+              curl -fsSL -o "out/$a-$V$suffix.jar" "$B/$a/$V/$a-$V$suffix.jar" \
+                || echo "absent: $a-$V$suffix.jar" | tee -a out/missing.txt
+            done
+          done
+          ls -la out
+
+      - name: Lister les classes du module de téléchargement
+        run: |
+          if [ -f out/javasteam-depotdownloader-1.8.0.jar ]; then
+            unzip -l out/javasteam-depotdownloader-1.8.0.jar > out/depotdownloader-classes.txt
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: javasteam-sources
+          path: out/
