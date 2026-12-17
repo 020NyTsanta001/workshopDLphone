@@ -12,12 +12,15 @@ import `in`.dragonbra.javasteam.steam.steamclient.SteamClient
 import `in`.dragonbra.javasteam.steam.steamclient.callbackmgr.CallbackManager
 import `in`.dragonbra.javasteam.steam.steamclient.callbacks.ConnectedCallback
 import `in`.dragonbra.javasteam.steam.steamclient.callbacks.DisconnectedCallback
+import `in`.dragonbra.javasteam.util.log.LogListener
+import `in`.dragonbra.javasteam.util.log.LogManager
 import java.io.File
 import java.io.OutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -29,6 +32,35 @@ import java.util.zip.ZipOutputStream
 object DepotFetcher {
 
     private const val MAX_WAIT_HOURS = 2L
+    private const val STALL_MS = 120_000L
+    private const val MAX_DEBUG_LINES = 400
+
+    /** Envoie les journaux internes de JavaSteam vers l'écran, avec une limite pour ne pas tout noyer. */
+    private class UiLogListener(
+        private val log: (String) -> Unit,
+        private val onActivity: () -> Unit,
+    ) : LogListener {
+        private val lines = AtomicInteger(0)
+
+        override fun onLog(clazz: Class<*>, message: String?, throwable: Throwable?) {
+            forward("", clazz, message, throwable, always = false)
+        }
+
+        override fun onError(clazz: Class<*>, message: String?, throwable: Throwable?) {
+            forward("ERREUR ", clazz, message, throwable, always = true)
+        }
+
+        private fun forward(prefix: String, clazz: Class<*>, message: String?, t: Throwable?, always: Boolean) {
+            onActivity()
+            if (!always && lines.incrementAndGet() > MAX_DEBUG_LINES) return
+            val line = buildString {
+                append("[").append(prefix).append(clazz.simpleName).append("] ")
+                if (message != null) append(message)
+                if (t != null) append(" (").append(t.javaClass.simpleName).append(": ").append(t.message).append(")")
+            }
+            log(line)
+        }
+    }
 
     /**
      * Bloquant : à appeler hors du thread principal.
@@ -43,6 +75,11 @@ object DepotFetcher {
         val running = AtomicBoolean(true)
         val loginResult = AtomicReference<EResult?>(null)
         val loginDone = CountDownLatch(1)
+        val lastActivity = AtomicLong(System.currentTimeMillis())
+        val touch = { lastActivity.set(System.currentTimeMillis()) }
+
+        val logListener = UiLogListener(log, touch)
+        LogManager.addListener(logListener)
 
         manager.subscribe(ConnectedCallback::class.java) {
             log("Connecté aux serveurs Steam, login anonyme…")
@@ -52,7 +89,8 @@ object DepotFetcher {
             loginResult.set(callback.result)
             loginDone.countDown()
         }
-        manager.subscribe(DisconnectedCallback::class.java) {
+        manager.subscribe(DisconnectedCallback::class.java) { callback ->
+            log("Déconnecté de Steam (demandé par l'app : ${callback.isUserInitiated})")
             running.set(false)
             loginDone.countDown()
         }
@@ -72,8 +110,9 @@ object DepotFetcher {
             client.connect()
 
             if (!loginDone.await(30, TimeUnit.SECONDS)) error("Pas de réponse de Steam (30 s)")
-            val result = loginResult.get()
+            val result = loginResult.get() ?: error("Connexion perdue avant le login")
             if (result != EResult.OK) error("Login anonyme refusé : $result")
+            touch()
             log("Connecté (anonyme).")
 
             val finished = CountDownLatch(1)
@@ -82,6 +121,7 @@ object DepotFetcher {
 
             val listener = object : IDownloadListener {
                 override fun onStatusUpdate(message: String) {
+                    touch()
                     log(message)
                 }
 
@@ -91,6 +131,7 @@ object DepotFetcher {
                     compressedBytes: Long,
                     uncompressedBytes: Long,
                 ) {
+                    touch()
                     val pct = (depotPercentComplete * 100).toInt()
                     if (pct >= lastPercent.get() + 5) {
                         lastPercent.set(pct)
@@ -110,21 +151,32 @@ object DepotFetcher {
 
             targetDir.mkdirs()
             val licenses: List<License> = emptyList()
-            val dl = DepotDownloader(client, licenses)
+            val dl = DepotDownloader(client, licenses, debug = true)
             downloader = dl
             dl.addListener(listener)
 
             log("Téléchargement du mod $pubFileId (jeu $appId)…")
             dl.add(PubFileItem(appId, pubFileId, installDirectory = targetDir.absolutePath))
 
-            val deadline = System.currentTimeMillis() + TimeUnit.HOURS.toMillis(MAX_WAIT_HOURS)
+            val startedAt = System.currentTimeMillis()
+            val deadline = startedAt + TimeUnit.HOURS.toMillis(MAX_WAIT_HOURS)
+            var lastBeat = startedAt
             while (!finished.await(1, TimeUnit.SECONDS)) {
+                val now = System.currentTimeMillis()
                 if (!running.get()) error("Connexion Steam perdue pendant le téléchargement")
-                if (System.currentTimeMillis() > deadline) error("Délai dépassé")
+                if (now > deadline) error("Délai dépassé")
+                if (now - lastActivity.get() > STALL_MS) {
+                    error("Plus aucune activité de Steam depuis 2 minutes, arrêt")
+                }
+                if (now - lastBeat >= 20_000) {
+                    lastBeat = now
+                    log("… en attente de Steam (${(now - startedAt) / 1000} s)")
+                }
             }
 
             failure.get()?.let { throw friendly(it) }
         } finally {
+            LogManager.removeListener(logListener)
             try {
                 downloader?.close()
             } catch (_: Throwable) {
