@@ -61,4 +61,8 @@ dependencies {
     // Téléchargement des items "depot" (module officiel de JavaSteam)
     implementation("in.dragonbra:javasteam-depotdownloader:1.8.0")
     implementation("com.squareup.okio:okio:3.9.1")
+
+    // JavaSteam appelle okhttp3.coroutines.executeAsync pour télécharger les manifests.
+    // On déclare explicitement cette bibliothèque (Gradle l'aligne sur la version d'OkHttp utilisée).
+    implementation("com.squareup.okhttp3:okhttp-coroutines:5.+")
 }

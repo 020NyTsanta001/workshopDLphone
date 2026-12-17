@@ -47,8 +47,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val sessionLog by lazy { File(filesDir, "session.log") }
+    private val crashFile by lazy { File(filesDir, "crash.txt") }
+
+    /** Si l'app plante, la raison est écrite dans un fichier et affichée au prochain lancement. */
+    private fun installCrashLogger() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                crashFile.writeText("Thread : ${thread.name}\n" + android.util.Log.getStackTraceString(throwable))
+            } catch (_: Throwable) {
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
+    }
+
+    private fun showPreviousCrash() {
+        try {
+            if (crashFile.exists()) {
+                val tail = if (sessionLog.exists()) sessionLog.readLines().takeLast(25) else emptyList()
+                val crash = crashFile.readText().lines().take(25)
+                crashFile.delete()
+                sessionLog.delete()
+                log("=== L'app a planté au dernier lancement ===")
+                tail.forEach { log("avant : $it") }
+                crash.forEach { log(it) }
+                log("=== fin du rapport de plantage ===")
+            } else {
+                sessionLog.delete()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashLogger()
 
         val pad = (16 * resources.displayMetrics.density).toInt()
         val root = LinearLayout(this).apply {
@@ -106,6 +140,7 @@ class MainActivity : AppCompatActivity() {
         }
         testButton.setOnClickListener { testSteam() }
 
+        showPreviousCrash()
         log("Colle un ID ou une URL de mod, puis appuie sur 1.")
     }
 
@@ -251,6 +286,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Peut être appelé depuis n'importe quel thread. */
     private fun log(message: String) {
+        try {
+            sessionLog.appendText(message + "\n")
+        } catch (_: Throwable) {
+        }
         runOnUiThread {
             logView.append(message + "\n")
             scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
