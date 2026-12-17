@@ -77,6 +77,7 @@ object DepotFetcher {
             "okhttp3.coroutines.ExecuteAsyncKt",
             "okio.FileSystem",
             "io.ktor.client.HttpClient",
+            "com.github.luben.zstd.Zstd",
         )
         for (name in classes) {
             try {

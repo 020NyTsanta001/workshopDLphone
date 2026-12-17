@@ -65,4 +65,8 @@ dependencies {
     // Sur Android, JavaSteam cherche BouncyCastle (org.bouncycastle...) pour son chiffrement
     // (déchiffrement des manifests) et ne l'embarque pas lui-même.
     implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
+
+    // Les chunks de Steam sont compressés en Zstd. JavaSteam ne l'embarque pas (compileOnly).
+    // Sur Android il faut la variante AAR, qui contient les bibliothèques natives.
+    implementation("com.github.luben:zstd-jni:1.5.6-4@aar")
 }
