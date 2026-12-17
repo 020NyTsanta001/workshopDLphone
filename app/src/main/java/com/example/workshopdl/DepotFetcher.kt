@@ -16,6 +16,7 @@ import `in`.dragonbra.javasteam.util.log.LogListener
 import `in`.dragonbra.javasteam.util.log.LogManager
 import java.io.File
 import java.io.OutputStream
+import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -90,6 +91,12 @@ object DepotFetcher {
             log("Version d'OkHttp : $version")
         } catch (_: Throwable) {
         }
+        try {
+            MessageDigest.getInstance("SHA-1", "BC")
+            log("Chiffrement : SHA-1 disponible via BC")
+        } catch (t: Throwable) {
+            log("Chiffrement : SHA-1 INDISPONIBLE via BC (${t.message})")
+        }
     }
 
     /**
@@ -97,6 +104,7 @@ object DepotFetcher {
      * Les fichiers du mod arrivent dans [targetDir]. Lance une exception si ça échoue.
      */
     fun downloadWorkshopItem(appId: Int, manifestId: Long, targetDir: File, log: (String) -> Unit) {
+        CryptoSetup.ensure()
         checkClasspath(log)
         val client = SteamClient()
         val manager = CallbackManager(client)
