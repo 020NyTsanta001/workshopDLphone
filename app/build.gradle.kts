@@ -69,4 +69,7 @@ dependencies {
     // Les chunks de Steam sont compressés en Zstd. JavaSteam ne l'embarque pas (compileOnly).
     // Sur Android il faut la variante AAR, qui contient les bibliothèques natives.
     implementation("com.github.luben:zstd-jni:1.5.6-4@aar")
+
+    // Les manifests et certains chunks sont compressés en LZMA (format "VZip"). Même principe.
+    implementation("org.tukaani:xz:1.10")
 }

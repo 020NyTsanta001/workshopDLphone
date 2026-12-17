@@ -78,6 +78,9 @@ object DepotFetcher {
             "okio.FileSystem",
             "io.ktor.client.HttpClient",
             "com.github.luben.zstd.Zstd",
+            "org.tukaani.xz.LZMAInputStream",
+            "org.bouncycastle.jce.provider.BouncyCastleProvider",
+            "org.apache.commons.lang3.SystemUtils",
         )
         for (name in classes) {
             try {
