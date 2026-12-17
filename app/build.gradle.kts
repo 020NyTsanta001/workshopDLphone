@@ -34,6 +34,9 @@ android {
             excludes += "/META-INF/INDEX.LIST"
             excludes += "/META-INF/versions/**/OSGI-INF/MANIFEST.MF"
             excludes += "/META-INF/*.kotlin_module"
+            excludes += "/META-INF/versions/9/module-info.class"
+            excludes += "/META-INF/io.netty.versions.properties"
+            excludes += "/META-INF/native-image/**"
             excludes += "/META-INF/LICENSE*"
             excludes += "/META-INF/NOTICE*"
         }
@@ -54,4 +57,8 @@ dependencies {
 
     // Client Steam (connexion anonyme pour le test)
     implementation("in.dragonbra:javasteam:1.8.0")
+
+    // Téléchargement des items "depot" (module officiel de JavaSteam)
+    implementation("in.dragonbra:javasteam-depotdownloader:1.8.0")
+    implementation("com.squareup.okio:okio:3.9.1")
 }

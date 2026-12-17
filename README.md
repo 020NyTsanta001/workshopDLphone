@@ -2,14 +2,18 @@
 
 App Android perso pour récupérer des mods du Steam Workshop sans passer par un PC.
 
-## Ce que fait cette version de test
-1. Lit les infos d'un mod (titre, jeu, taille) via l'API publique de Steam.
-2. Télécharge le fichier si le mod a un lien direct (`file_url`), vers l'emplacement choisi.
-3. Teste la connexion anonyme aux serveurs Steam avec JavaSteam, pour vérifier que l'approche marche sur Android.
+## Boutons
+1. **Lire les infos du mod** : titre, jeu, taille, via l'API publique de Steam.
+2. **Télécharger (lien direct)** : pour les mods qui ont un lien direct. Si c'est un zip, les chemins
+   avec `\` (zips créés sous Windows) sont corrigés en vrais dossiers.
+3. **Télécharger via Steam (depot, anonyme)** : pour les mods sans lien direct, avec le module
+   `javasteam-depotdownloader`. Le résultat est enregistré dans un zip à l'endroit que tu choisis.
+4. **Tester la connexion Steam (anonyme)**.
 
-Les mods de type depot (la majorité des gros jeux) seront gérés à l'étape suivante.
+Certains jeux refusent le login anonyme (message « is not available from this account »). Il faudra
+alors un login avec un compte Steam qui possède le jeu (pas encore fait).
 
 ## Obtenir l'APK
-1. Crée un dépôt GitHub et pousse ce dossier sur la branche `main`.
-2. Onglet **Actions**, workflow **Build APK**, ouvre la dernière exécution.
-3. Télécharge l'artifact `WorkshopDL-debug-apk`, dézippe-le, installe `app-debug.apk` sur le téléphone.
+1. Pousse ce dossier sur GitHub.
+2. Onglet **Actions**, ouvre la dernière exécution de **Build APK**.
+3. Dans **Summary**, tout en bas, section **Artifacts** : télécharge `WorkshopDL-debug-apk`.

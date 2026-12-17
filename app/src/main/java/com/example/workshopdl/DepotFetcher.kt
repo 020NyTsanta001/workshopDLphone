@@ -1,0 +1,176 @@
+package com.example.workshopdl
+
+import `in`.dragonbra.javasteam.depotdownloader.DepotDownloader
+import `in`.dragonbra.javasteam.depotdownloader.IDownloadListener
+import `in`.dragonbra.javasteam.depotdownloader.data.DownloadItem
+import `in`.dragonbra.javasteam.depotdownloader.data.PubFileItem
+import `in`.dragonbra.javasteam.enums.EResult
+import `in`.dragonbra.javasteam.steam.handlers.steamapps.License
+import `in`.dragonbra.javasteam.steam.handlers.steamuser.SteamUser
+import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.LoggedOnCallback
+import `in`.dragonbra.javasteam.steam.steamclient.SteamClient
+import `in`.dragonbra.javasteam.steam.steamclient.callbackmgr.CallbackManager
+import `in`.dragonbra.javasteam.steam.steamclient.callbacks.ConnectedCallback
+import `in`.dragonbra.javasteam.steam.steamclient.callbacks.DisconnectedCallback
+import java.io.File
+import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * Télécharge un item du Workshop de type "depot" (sans lien direct) avec le module
+ * javasteam-depotdownloader, en login anonyme.
+ */
+object DepotFetcher {
+
+    private const val MAX_WAIT_HOURS = 2L
+
+    /**
+     * Bloquant : à appeler hors du thread principal.
+     * Les fichiers du mod arrivent dans [targetDir]. Lance une exception si ça échoue.
+     */
+    fun downloadWorkshopItem(appId: Int, pubFileId: Long, targetDir: File, log: (String) -> Unit) {
+        val client = SteamClient()
+        val manager = CallbackManager(client)
+        val user = client.getHandler(SteamUser::class.java)
+            ?: error("Gestionnaire SteamUser introuvable")
+
+        val running = AtomicBoolean(true)
+        val loginResult = AtomicReference<EResult?>(null)
+        val loginDone = CountDownLatch(1)
+
+        manager.subscribe(ConnectedCallback::class.java) {
+            log("Connecté aux serveurs Steam, login anonyme…")
+            user.logOnAnonymous()
+        }
+        manager.subscribe(LoggedOnCallback::class.java) { callback ->
+            loginResult.set(callback.result)
+            loginDone.countDown()
+        }
+        manager.subscribe(DisconnectedCallback::class.java) {
+            running.set(false)
+            loginDone.countDown()
+        }
+
+        // Le client Steam doit continuer à traiter ses callbacks pendant tout le téléchargement.
+        val pump = Thread {
+            while (running.get()) {
+                manager.runWaitCallbacks(250L)
+            }
+        }
+        pump.isDaemon = true
+        pump.start()
+
+        var downloader: DepotDownloader? = null
+        try {
+            log("Connexion à Steam…")
+            client.connect()
+
+            if (!loginDone.await(30, TimeUnit.SECONDS)) error("Pas de réponse de Steam (30 s)")
+            val result = loginResult.get()
+            if (result != EResult.OK) error("Login anonyme refusé : $result")
+            log("Connecté (anonyme).")
+
+            val finished = CountDownLatch(1)
+            val failure = AtomicReference<Throwable?>(null)
+            val lastPercent = AtomicInteger(-10)
+
+            val listener = object : IDownloadListener {
+                override fun onStatusUpdate(message: String) {
+                    log(message)
+                }
+
+                override fun onChunkCompleted(
+                    depotId: Int,
+                    depotPercentComplete: Float,
+                    compressedBytes: Long,
+                    uncompressedBytes: Long,
+                ) {
+                    val pct = (depotPercentComplete * 100).toInt()
+                    if (pct >= lastPercent.get() + 5) {
+                        lastPercent.set(pct)
+                        log("  $pct % (${uncompressedBytes / 1_000_000} Mo)")
+                    }
+                }
+
+                override fun onDownloadCompleted(item: DownloadItem) {
+                    finished.countDown()
+                }
+
+                override fun onDownloadFailed(item: DownloadItem, error: Throwable) {
+                    failure.set(error)
+                    finished.countDown()
+                }
+            }
+
+            targetDir.mkdirs()
+            val licenses: List<License> = emptyList()
+            val dl = DepotDownloader(client, licenses)
+            downloader = dl
+            dl.addListener(listener)
+
+            log("Téléchargement du mod $pubFileId (jeu $appId)…")
+            dl.add(PubFileItem(appId, pubFileId, installDirectory = targetDir.absolutePath))
+
+            val deadline = System.currentTimeMillis() + TimeUnit.HOURS.toMillis(MAX_WAIT_HOURS)
+            while (!finished.await(1, TimeUnit.SECONDS)) {
+                if (!running.get()) error("Connexion Steam perdue pendant le téléchargement")
+                if (System.currentTimeMillis() > deadline) error("Délai dépassé")
+            }
+
+            failure.get()?.let { throw friendly(it) }
+        } finally {
+            try {
+                downloader?.close()
+            } catch (_: Throwable) {
+            }
+            running.set(false)
+            try {
+                client.disconnect()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun friendly(e: Throwable): Throwable {
+        val msg = e.message ?: ""
+        return if (msg.contains("is not available from this account")) {
+            IllegalStateException(
+                "Ce jeu refuse le login anonyme ($msg). Il faut un compte Steam qui possède le jeu."
+            )
+        } else {
+            e
+        }
+    }
+
+    /**
+     * Zippe [root] vers [out] avec de vrais séparateurs "/", sans les dossiers de travail du téléchargeur.
+     * Retourne le nombre de fichiers ajoutés.
+     */
+    fun zipDirectory(root: File, out: OutputStream): Int {
+        var count = 0
+        val buffer = ByteArray(64 * 1024)
+        ZipOutputStream(out).use { zip ->
+            root.walkTopDown().filter { it.isFile }.forEach { file ->
+                val rel = file.relativeTo(root).path.replace(File.separatorChar, '/')
+                if (rel.startsWith(".DepotDownloader/") || rel.startsWith("staging/")) return@forEach
+                zip.putNextEntry(ZipEntry(rel))
+                file.inputStream().use { input ->
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        zip.write(buffer, 0, n)
+                    }
+                }
+                zip.closeEntry()
+                count++
+            }
+        }
+        return count
+    }
+}
