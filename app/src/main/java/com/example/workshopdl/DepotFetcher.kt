@@ -69,11 +69,35 @@ object DepotFetcher {
         }
     }
 
+    /** Vérifie que les bibliothèques utilisées par le téléchargeur sont bien présentes dans l'APK. */
+    private fun checkClasspath(log: (String) -> Unit) {
+        val classes = listOf(
+            "okhttp3.OkHttpClient",
+            "okhttp3.coroutines.ExecuteAsyncKt",
+            "okio.FileSystem",
+            "io.ktor.client.HttpClient",
+        )
+        for (name in classes) {
+            try {
+                Class.forName(name)
+                log("Bibliothèque OK : $name")
+            } catch (t: Throwable) {
+                log("Bibliothèque ABSENTE : $name (${t.javaClass.simpleName})")
+            }
+        }
+        try {
+            val version = Class.forName("okhttp3.OkHttp").getField("VERSION").get(null)
+            log("Version d'OkHttp : $version")
+        } catch (_: Throwable) {
+        }
+    }
+
     /**
      * Bloquant : à appeler hors du thread principal.
      * Les fichiers du mod arrivent dans [targetDir]. Lance une exception si ça échoue.
      */
     fun downloadWorkshopItem(appId: Int, manifestId: Long, targetDir: File, log: (String) -> Unit) {
+        checkClasspath(log)
         val client = SteamClient()
         val manager = CallbackManager(client)
         val user = client.getHandler(SteamUser::class.java)
