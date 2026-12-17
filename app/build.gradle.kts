@@ -61,4 +61,8 @@ dependencies {
     // Téléchargement des items "depot" (module officiel de JavaSteam)
     implementation("in.dragonbra:javasteam-depotdownloader:1.8.0")
     implementation("com.squareup.okio:okio:3.9.1")
+
+    // Sur Android, JavaSteam cherche BouncyCastle (org.bouncycastle...) pour son chiffrement
+    // (déchiffrement des manifests) et ne l'embarque pas lui-même.
+    implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
 }
