@@ -107,7 +107,14 @@ object DepotFetcher {
      * Bloquant : à appeler hors du thread principal.
      * Les fichiers du mod arrivent dans [targetDir]. Lance une exception si ça échoue.
      */
-    fun downloadWorkshopItem(appId: Int, manifestId: Long, targetDir: File, log: (String) -> Unit) {
+    fun downloadWorkshopItem(
+        appId: Int,
+        manifestId: Long,
+        targetDir: File,
+        log: (String) -> Unit,
+        onProgress: (percent: Int, megabytes: Long) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+    ) {
         CryptoSetup.ensure()
         checkClasspath(log)
         val client = SteamClient()
@@ -176,7 +183,8 @@ object DepotFetcher {
                     uncompressedBytes: Long,
                 ) {
                     touch()
-                    val pct = (depotPercentComplete * 100).toInt()
+                    val pct = (depotPercentComplete * 100).toInt().coerceIn(0, 100)
+                    onProgress(pct, uncompressedBytes / 1_000_000)
                     if (pct >= lastPercent.get() + 5) {
                         lastPercent.set(pct)
                         log("  $pct % (${uncompressedBytes / 1_000_000} Mo)")
@@ -209,6 +217,7 @@ object DepotFetcher {
             var lastBeat = startedAt
             while (!finished.await(1, TimeUnit.SECONDS)) {
                 val now = System.currentTimeMillis()
+                if (isCancelled()) error("Annulé")
                 if (!running.get()) error("Connexion Steam perdue pendant le téléchargement")
                 if (now > deadline) error("Délai dépassé")
                 val hint = errorHint.get()
@@ -218,9 +227,10 @@ object DepotFetcher {
                 if (now - lastActivity.get() > STALL_MS) {
                     error("Plus aucune activité de Steam depuis 2 minutes, arrêt")
                 }
-                if (now - lastBeat >= 20_000) {
+                // Signal de vie seulement quand Steam est vraiment silencieux (et non pendant un téléchargement actif).
+                if (now - lastActivity.get() >= 20_000 && now - lastBeat >= 20_000) {
                     lastBeat = now
-                    log("… en attente de Steam (${(now - startedAt) / 1000} s)")
+                    log("… en attente de Steam (${(now - lastActivity.get()) / 1000} s sans activité)")
                 }
             }
 
